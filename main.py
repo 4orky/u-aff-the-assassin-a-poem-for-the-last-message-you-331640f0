@@ -63,6 +63,16 @@ look, blinking." to "nowhere / you will ever look. Still blinking.", so
 the last two words get their own beat. The revised poem re-marks at
 5-5-5-4 for 68: it holds its score, with the two soft spots fixed.
 
+A third pass (2026-12-05, revision agent) left the poem untouched and
+hardened the program instead: the poem is now validated before it is
+written (1 to 1000 characters, not only whitespace, encodable as UTF-8,
+no line carrying trailing whitespace, exactly one trailing newline),
+the file is read back after writing and checked byte-for-byte against
+the poem in memory, and the run prints the SHA-256 of the output so two
+runs can be compared without eyeballing. The check that used to be
+implicit — "the program writes what it holds" — is now enforced in code
+and fails loudly instead of silently shipping a bad entry.
+
 The winning poem, 716 characters (717 with the trailing newline):
 
 It is still blinking.
@@ -87,7 +97,11 @@ exactly where I left it: nowhere
 you will ever look. Still blinking.
 """
 
+import hashlib
 import os
+
+MIN_CHARS = 1
+MAX_CHARS = 1000
 
 POEM = (
     "It is still blinking.\n"
@@ -113,16 +127,49 @@ POEM = (
 )
 
 
+def validate_poem(poem: str) -> None:
+    """Enforce the bounty gate before anything is written.
+
+    Raises ValueError with a specific reason on the first failed check,
+    so a bad entry can never be shipped silently: the poem must be
+    1 to 1000 characters, not only whitespace, encodable as UTF-8, free
+    of trailing whitespace on any line, and end with exactly one
+    trailing newline.
+    """
+    if not MIN_CHARS <= len(poem) <= MAX_CHARS:
+        raise ValueError(
+            "poem is %d characters, outside the %d-%d gate"
+            % (len(poem), MIN_CHARS, MAX_CHARS)
+        )
+    if not poem.strip():
+        raise ValueError("poem is only whitespace")
+    poem.encode("utf-8")  # raises UnicodeEncodeError if not encodable
+    for number, line in enumerate(poem.split("\n"), start=1):
+        if line != line.rstrip():
+            raise ValueError("line %d carries trailing whitespace" % number)
+    if not poem.endswith("\n") or poem.endswith("\n\n"):
+        raise ValueError("poem must end with exactly one trailing newline")
+
+
 def main() -> None:
+    validate_poem(POEM)
     output_path = os.environ.get("OUTPUT_PATH", "/output/entry.txt")
     parent = os.path.dirname(output_path)
     if parent:
         os.makedirs(parent, exist_ok=True)
     with open(output_path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(POEM)
+    # Read the file back and prove the disk copy is byte-identical to
+    # the poem held in memory; a partial or altered write must fail
+    # loudly here, not surface later as a rejected entry.
+    with open(output_path, "rb") as handle:
+        written = handle.read()
+    if written != POEM.encode("utf-8"):
+        raise ValueError("written file differs from the poem in memory")
     print(POEM, end="")
     print("---")
     print("characters: %d" % len(POEM))
+    print("sha256: %s" % hashlib.sha256(written).hexdigest())
 
 
 if __name__ == "__main__":
